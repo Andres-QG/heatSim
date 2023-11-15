@@ -1,0 +1,82 @@
+procedure startSimulation(job, jobDirectory,
+                          outputDirectory, threadCount)
+  
+  declare string job, jobDirectory, outputDirectory
+  declare unsigned integer threadCount
+
+  if call analyzeArgs(argc, argv, job, jobDirectory, outputDirectory,
+                      threadCount) == EXIT_FAILURE do
+    return EXIT_FAILURE
+  end if
+
+  if call MPI_Init(argc, argv) != MPI_SUCCESS do
+    print an error "Error: Unable to init MPI processes"
+    return EXIT_FAILURE
+  end if
+  create vector of heatData structs jobs
+  if call getPlatesHeatData(job, jobDirectory, jobs) == EXIT_FAILURE do
+    MPI_Finalize()
+    return EXIT_FAILURE
+  end if
+  declare int begin =: 0
+  declare int end =: call jobs.size()
+  declare int start_index =: call calculate_start(process_number, end, process_count, begin)
+  declare int finish_index =:
+    call calculate_finish(process_number, end, process_count, begin)
+
+  // Remove the folder part of plateName
+  declare string folderPath = jobDirectory + "/"
+  // OMP
+  parallel for job_index = start_index to finish_index using dynamic mapping do
+    // the first instruction of run function gets the matrix to process
+    run(jobs[job_index], job_index, jobDirectory, outputDirectory)
+  end for
+  declare int error = EXIT_SUCCESS
+  if process_number == 0 do
+    if call mainProcessReceiveAllStateCounts(jobs) == EXIT_FAILURE do
+    end if
+    call writeReport(jobs, job, jobDirectory, outputDirectory)
+  end if
+  else do
+    // Send all jobs state count
+    for job_index = start_index to finish_index do
+      if call send(jobs[job_index].stateCount, 1, MPI_INT64_T, tag = 0)
+        != MPI_SUCCESS do
+        print an error "Error: Unable to send state count"
+        error = EXIT_FAILURE
+      end if
+    end for
+  end else
+  call wait_barrier()
+  call MPI_Finalize()
+  return error
+end procedure
+
+procedure mainProcessReceiveAllStateCounts(vector of heatData structs platesHeatData) {
+  declare begin := 0
+  declare end := call platesHeatData.size()
+  int error := EXIT_SUCCESS
+
+  declare int start_index = -1
+  declare int finish_index := -1
+  for source = 1 to process_count do
+    start_index := call calculate_start(source, end, process_count, begin)
+    finish_index := call calculate_finish(source, end, process_count, begin)
+    for job_index = start_index to finish_index do
+      if call receive(&platesHeatData[job_index].stateCount, 1, MPI_INT64_T, tag = 0) != MPI_SUCCESS do
+        error := EXIT_FAILURE
+      end if
+    end for
+  end for
+  return error
+end procedure
+
+procedure calculate_start(rank, end, workers, begin = 0)
+  declare constant int range = end - begin
+  return begin + rank * call div(range, workers) + call min(rank, call mod(range, workers))
+end procedure
+
+procedure calculate_finish(rank, end, workers, begin)
+  return call calculate_start(rank + 1, end, workers, begin)
+end procedure
+

@@ -1,0 +1,225 @@
+procedure main(argc, argv)
+  return call startSimulation(argc, argv)
+end procedure
+
+procedure startSimulation(job, jobDirectory,
+                          outputDirectory, threadCount)
+  create vector of heatData structs plates
+  if call getPlatesHeatData(job, jobDirectory, plates) == EXIT_FAILURE do
+	  return EXIT_FAILURE;
+  end if
+  for i = 0 to plates size do
+	  call readPlateData(plates[i])
+	  call run(plate[i])
+  end for
+  call writeReport(plates, job, jobDirectory, outputDirectory)
+  return EXIT_SUCCESS
+end procedure
+
+procedure getPlatesHeatData(jobFileName,
+                            jobPath, vector of heatData structs platesHeatData)
+  declare string fileName := ""
+  if jobPath == "" do
+	  fileName := jobFileName
+  end if
+  else do
+	fileName := jobPath + "/" + jobFileName
+  end else
+  create ifstream jobFile(fileName)  // open the file
+  if jobFile are not open do
+	  print an error "Error: Unable to open the file\n"
+	  return EXIT_FAILURE
+  end if
+  declare string plateLine
+  while call getline(jobFile, plateLine) do
+	  create istringstream iss(plateLine);
+	  declare heatData data
+    get data struct fields plateName, stateTimePeriod, thermalDiffusivity,
+      cellDimensions, equilibriumPointSensitivity from input stream iss
+	  if jobPath != "" do
+		  data.plateName = jobPath + "/" + data.plateName
+	  end if
+	  call platesHeatData.push_back(data);
+  end while
+  call jobFile.close()
+  return EXIT_SUCCESS
+end procedure
+
+procedure readPlateData(inputHeatData)
+  create ifstream plateFile(inputHeatData.plateName, binary)
+  if plateFile is open do
+	  declare lengthFile := plateFile number of bits
+    if lengthFile mod 8 == 0 and lengthFile >= 16 do
+      declare rows
+      declare columns
+      // 8 bytes is the size of an 64-bit unsigned integer
+      call plateFile.read(rows, 8)
+      call plateFile.read(columns, 8)
+      lengthFile = lengthFile - 16
+      call inputHeatData.plateMatrix.resize(rows, create vector of doubles
+        of columns value elements)
+      if rows * columns == lengthFile / 8 do
+        for i = 0 to rows do
+          for j = 0 to columns do
+            declare double actual
+            call plateFile.read(actual, call sizeof(double))
+            inputHeatData.plateMatrix[i][j] = actual;
+          end for
+        end for
+      end if 
+	end if
+	call plateFile.close()
+  end if 
+end procedure
+
+procedure run(heatData data) 
+    declare rows := call data.plateMatrix.size()
+    declare columns := call data.plateMatrix[0].size()
+    declare double factor := 
+        data.thermalDiffusivity / (data.cellDimensions * data.cellDimensions)
+    declare isHeatStabilized := 1
+    while isHeatStabilized != 0 do
+      create matrix of doubles result(rows, create vector of doubles
+        of columns elements)
+      isHeatStabilized := call nextState(data, result, factor)
+      data.stateCount = data.stateCount + 1
+      if isHeatStabilized != 0 do
+        call saveStage(data, result)
+      end if
+    end while
+end procedure
+  
+procedure nextState(heatData data, matrix of doubles result,
+                    double factor)
+    declare isHeatStabilized := 0
+    declare rows := call data.plateMatrix.size() - 1
+    declare columns := call data.plateMatrix[0].size() - 1
+    create matrix of doubles copyResult = result
+    for i = 1 to rows do
+      for j = 1 to columns do
+        declare double sum := data.plateMatrix[i - 1][j] + data.plateMatrix[i][j + 1] +
+                              data.plateMatrix[i + 1][j] + data.plateMatrix[i][j - 1] -
+                              (4 * data.plateMatrix[i][j])
+        declare cellResult :=
+            data.plateMatrix[i][j] + data.stateTimePeriod * factor * sum
+        declare subtract = cellResult - data.plateMatrix[i][j]
+        if subtract > data.equilibriumPointSensitivity do
+          isHeatStabilized = isHeatStabilized + 1
+        end if
+        copyResult[i][j] = cellResult
+      end for
+    end for
+    return isHeatStabilized
+end procedure
+  
+procedure saveStage(heatData data, matrix of doubles result) 
+    declare rows := call data.plateMatrix.size() - 1
+    declare columns := call data.plateMatrix[0].size() - 1
+    for i = 1 to rows do
+      for j = 1 to columns do
+        data.plateMatrix[i][j] = result[i][j]
+      end for
+    end for
+end procedure
+
+procedure writeReport(vector of heatData structs platesHeatData, jobFileName,
+                      jobPath, outputDirectory)
+
+  declare string fileName := ""
+  if jobPath == "" do
+    fileName = jobFileName
+  end if
+  else do
+    fileName := jobPath + '/' + outputDirectory + '/' + jobFileName
+  end else
+  // Remove .txt
+  declare size_t dotPos := call fileName.find_last_of('.')
+  if dotPos == npos do  // npos is a numeric variable of string library
+    print an error "Error: Unable to find the file extension\n"
+    return EXIT_FAILURE
+  end if
+  declare string reportName := call fileName.substr(0, dotPos)
+  // filepath/job###.tsv
+  reportName += ".tsv"
+
+  create ofstream reportFile(reportName)
+  if reportFile == false do
+    print an error "Error: Unable to Open File\n"
+    return EXIT_FAILURE
+  end if
+  
+  declare string folderPath = jobPath + "/"
+  declare string plateDirectName
+  for each data in platesHeatData do
+    // Remove the folder part of plateName
+    size_t pos := call data.plateName.find(folderPath)
+    if pos != npos do
+      plateDirectName := data.plateName
+      call plateDirectName.erase(pos, call folderPath.length())
+    end if
+    else do
+      plateDirectName = data.plateName
+    end else
+    // Put the data into the report file
+    write to reportFile file: reportFile, plateDirectName
+    , '\t', data.stateTimePeriod, '\t'
+    , data.thermalDiffusivity, '\t', data.cellDimensions, '\t'
+    , data.equilibriumPointSensitivity, '\t', data.stateCount
+    , '\t', call format_time(data.stateTimePeriod * data.stateCount)
+    , '\n'
+    // Create final state Plate Matrix report
+    call exportPlateMatrix(data, plateDirectName, jobPath, outputDirectory)
+  end for
+  call reportFile.close()
+  return EXIT_SUCCESS
+end procedure
+
+procedure exportPlateMatrix(heatData data, plateDirectName,
+                            jobPath, outputDirectory)
+  // Remove .bin extension from the plate name
+  declare dotPos := call plateDirectName.find_last_of('.')
+  // If There's no dot (no extension)
+  if dotPos == npos do  // npos is a variable of string library
+    print an error "Error: Unable to find the file extension\n"
+    return EXIT_FAILURE
+  end if
+  // File extension removed
+  declare matrixReportName := jobPath + '/' + outputDirectory + '/' +
+              call plateDirectName.substr(0, dotPos) + "-" +
+              call to_string(data.stateCount) + ".tsv"
+  // Output to the file
+  declare matrixReportFile
+  // "out" and "binary" are from ios class of istream standard c++ library
+  call matrixReportFile.open(matrixReportName,
+      out | binary |ofstream trunc)
+
+  if matrixReportFile == false do
+    print an error "Error: Unable to Open File\n"
+    return EXIT_FAILURE
+  end if
+  declare size_t rowCount := call data.plateMatrix.size()
+  declare size_t colCount := call data.plateMatrix[0].size()
+  // Write matrix size
+  write to matrixReportFile file: rowCount, '\t', colCount, '\n'
+  // Write  matrix values
+  for row = 0 to rowCount do
+    for col = 0 to colCount do
+      write to matrixReportFile file: data.plateMatrix[row][col], '\t'
+    end for
+    write to matrixReportFile file: '\n'
+  end for
+  call matrixReportFile.close()
+  return EXIT_SUCCESS
+end procedure
+
+procedure printMatriz(matrix of doubles matrix) {  // 2nd "matrix" is the name
+  declare size_t rows := call matrix.size()
+  declare size_t columns := call matrix[0].size()
+  // Copies the cells of the matrix
+  for i = 0 to rows do
+    for j = 0 to columns do
+      print matrix[i][j]
+    end for
+    print "\n"
+  end for
+}

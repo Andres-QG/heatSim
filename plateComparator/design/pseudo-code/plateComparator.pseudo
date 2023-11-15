@@ -1,0 +1,39 @@
+
+procedure main(int argc, char* argv[])
+  if argc == 4 do
+	  declare binaryFile1(argv[1], binary)
+		declare binaryFile2(argv[2], binary)
+		declare epsilon = argv[3]
+		if binaryFile1 and binaryFile2 are open do
+			declare lengthFile1 = number of bits stored in binaryFile1
+			declare lenghtFile2 = number of bits stored in binaryFile2
+			if (lengthFile1 mod 8 == 0) and (lengthFile2 mod 8 == 0) do
+				declare rows1 = first byte read from binaryFile1
+				declare columns1 = next byte read from binaryFile1
+				declare rows2 = first byte read from binaryFile2
+				declare columns2 = next byte read from binaryFile2
+				if rows1 == rows2 and columns1 == columns2 do
+					declare areEqual = true
+					for i = 0 to rows1 do
+						for j = 0 to columns1 do
+							declare aux1 = next byte read from binaryFile1
+							declare aux2 = next byte read from binaryFile2
+							if absolute value of (aux1 - aux2) > epsilon do
+								print "The temperatures in both plates are different"
+								areEqual = false
+					if areEqual == true do
+						print "The temperatures in both plates are the same"
+				else
+					print "Matrices don't have the same dimensions"
+			else
+			  print "Error: Incorrect file format"
+		else
+			print "Error: Unable to open a file"
+		if binaryFile1 are open do
+			binaryFile1.close()
+		if binaryFile2 are open do
+			binaryFile2.close()
+	else 
+		print "Error: Incorrect number of arguments"
+end procedure
+
